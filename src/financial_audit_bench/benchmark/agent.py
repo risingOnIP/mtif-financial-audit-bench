@@ -119,7 +119,7 @@ class AuditAgent(BaseAgent):
                 usage = response.usage or {}
                 inputs = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
                 outputs = usage.get("completion_tokens") or usage.get("output_tokens") or 0
-                cached = (usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}).get("cached_tokens", 0)
+                cached = (usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}).get("cached_tokens") or 0
                 context.n_input_tokens = (context.n_input_tokens or 0) + inputs
                 context.n_output_tokens = (context.n_output_tokens or 0) + outputs
                 context.n_cache_tokens = (context.n_cache_tokens or 0) + cached

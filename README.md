@@ -35,7 +35,8 @@ Results are saved in `jobs/`. Omit `--grade` to skip grading; add `--review`
 to run review tasks.
 
 Pass the model name directly, including its provider prefix when needed
-(e.g. `openrouter/google/gemini-3.8-flash`). Reasoning effort defaults to `medium`;
+(e.g. `openrouter/google/gemini-3.8-flash`). `claude-…` calls Anthropic, `gpt-…` OpenAI,
+`gemini/…` Google's Gemini API (`GEMINI_API_KEY`), and other names go through OpenRouter. Reasoning effort defaults to `medium`;
 use `--num-workers` to set the number of concurrent tasks.
 
 ### OpenRouter

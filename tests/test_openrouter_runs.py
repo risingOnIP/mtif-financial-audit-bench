@@ -144,3 +144,15 @@ def test_task_images_without_the_dataset_pin_are_left_unchanged(tmp_path):
     dockerfile.write_text(original)
     pin_apt_snapshot(dockerfile)
     assert dockerfile.read_text() == original
+
+
+@pytest.mark.parametrize("model,expected", [
+    ("claude-haiku-5-5", "claude-haiku-5-5"),
+    ("gpt-5", "gpt-5"),
+    ("gemini/gemini-3.5-flash-lite", "gemini/gemini-3.5-flash-lite"),
+    ("openrouter/google/gemini-3.8-flash", "openrouter/google/gemini-3.8-flash"),
+    ("deepseek/deepseek-v4.1-flash", "openrouter/deepseek/deepseek-v4.1-flash"),
+])
+def test_model_names_route_to_their_provider(model, expected):
+    from financial_audit_bench.llms import routed_litellm_model
+    assert routed_litellm_model(model) == expected

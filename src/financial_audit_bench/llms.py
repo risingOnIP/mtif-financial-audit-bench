@@ -62,7 +62,7 @@ class LLMResponse:
 def routed_litellm_model(model: str, api_base: str | None = None) -> str:
     if api_base is not None:
         return model if "/" in model else f"openai/{model}"
-    if model.startswith(("openrouter/", "openai/", "gpt-", "claude-")):
+    if model.startswith(("openrouter/", "openai/", "gpt-", "claude-", "gemini/")):
         return model
     return f"openrouter/{model}"
 
