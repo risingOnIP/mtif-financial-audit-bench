@@ -1,0 +1,81 @@
+"""Workstream 1: the terminus-2 harness runs the same tasks with the same audit notes."""
+
+import asyncio
+
+from harbor.agents.factory import AgentFactory
+from harbor.agents.terminus_2 import Terminus2
+from harbor.models.trial.config import AgentConfig
+
+from financial_audit_bench.benchmark import harnesses, terminus
+from financial_audit_bench.benchmark.agent import load_prompt
+from financial_audit_bench.benchmark.build import INSTALL_TMUX, SNAPSHOT_SOURCES, add_tmux, pin_apt_snapshot
+from financial_audit_bench.benchmark.setups import Setup
+
+
+def test_terminus_2_config_maps_the_setup():
+    setup = Setup(harness="terminus-2", model="deepseek/deepseek-v4.1-flash", reasoning_effort="high",
+                  temperature=0.5, max_model_calls=30)
+    assert harnesses.agent_config(setup) == {
+        "import_path": "financial_audit_bench.benchmark.terminus:AuditTerminus2",
+        # Bare model names route through OpenRouter, as they do for FAB's agent.
+        "model_name": "openrouter/deepseek/deepseek-v4.1-flash",
+        "kwargs": {"max_turns": 30, "reasoning_effort": "high", "temperature": 0.5,
+                   "record_terminal_session": False, "suppress_max_turns_warning": True},
+    }
+
+
+def test_harness_kwargs_override_terminus_2_defaults():
+    setup = Setup(harness="terminus-2", model="claude-opus-5-5",
+                  harness_kwargs={"record_terminal_session": True, "parser_name": "xml"})
+    kwargs = harnesses.agent_config(setup)["kwargs"]
+    assert kwargs["record_terminal_session"] is True
+    assert kwargs["parser_name"] == "xml"
+    assert "temperature" not in kwargs
+
+
+def test_harbor_builds_the_terminus_2_agent_from_the_config(tmp_path):
+    config = harnesses.agent_config(Setup(harness="terminus-2", model="claude-opus-5-5"))
+    agent = AgentFactory.create_agent_from_config(AgentConfig.model_validate(config), logs_dir=tmp_path)
+    assert isinstance(agent, terminus.AuditTerminus2)
+    assert agent.name() == "terminus-2"
+
+
+def test_both_harnesses_get_the_same_audit_notes():
+    system, notes = load_prompt("system"), load_prompt("audit_notes")
+    for section in ("role", "notes", "tools"):
+        assert load_prompt(section) in system
+        assert load_prompt(section) in notes
+    # FAB's completion signal belongs to FAB's harness; Terminus-2 has its own.
+    assert "TASK_FINISHED" not in notes
+
+
+def test_audit_terminus_2_prepends_the_audit_notes(monkeypatch):
+    seen = {}
+
+    async def fake_run(self, instruction, environment, context):
+        seen["instruction"] = instruction
+
+    monkeypatch.setattr(Terminus2, "run", fake_run)
+    agent = object.__new__(terminus.AuditTerminus2)
+    asyncio.run(agent.run("Complete the cash workpaper.", None, None))
+    assert seen["instruction"].startswith(load_prompt("audit_notes"))
+    assert seen["instruction"].endswith("# Task\n\nComplete the cash workpaper.")
+
+
+def test_tmux_is_installed_after_the_snapshot_pin(tmp_path):
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text("FROM python:3.12-slim\nARG LIBREOFFICE_CALC_VERSION=1\nRUN apt-get update\n")
+    pin_apt_snapshot(dockerfile)
+    add_tmux(dockerfile)
+    add_tmux(dockerfile)  # idempotent
+    lines = dockerfile.read_text().splitlines()
+    assert lines[2] == SNAPSHOT_SOURCES
+    assert lines[3] == INSTALL_TMUX
+    assert lines.count(INSTALL_TMUX) == 1
+
+
+def test_tmux_is_installed_in_the_final_stage_without_a_pin(tmp_path):
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text("FROM python:3.12 AS build\nRUN true\nFROM python:3.12-slim\nWORKDIR /workspace\n")
+    add_tmux(dockerfile)
+    assert dockerfile.read_text().splitlines()[3] == INSTALL_TMUX

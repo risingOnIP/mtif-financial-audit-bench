@@ -53,6 +53,26 @@ def pin_apt_snapshot(dockerfile: Path) -> None:
     dockerfile.write_text("\n".join(lines) + "\n")
 
 
+# Terminus-2 drives a tmux session. The sandbox has no network at run time, so tmux
+# is installed when the image is built. Every harness gets the same image.
+INSTALL_TMUX = ("RUN apt-get update && apt-get install -y --no-install-recommends tmux "
+                "&& rm -rf /var/lib/apt/lists/*")
+
+
+def add_tmux(dockerfile: Path) -> None:
+    """Install tmux right after the apt snapshot pin, or after the final FROM."""
+    lines = dockerfile.read_text().splitlines()
+    if INSTALL_TMUX in lines:
+        return
+    anchor = next((i for i, line in enumerate(lines) if line == SNAPSHOT_SOURCES), None)
+    if anchor is None:
+        anchor = max((i for i, line in enumerate(lines) if line.upper().startswith("FROM ")), default=None)
+    if anchor is None:
+        raise ValueError(f"No FROM line in {dockerfile}")
+    lines.insert(anchor + 1, INSTALL_TMUX)
+    dockerfile.write_text("\n".join(lines) + "\n")
+
+
 def prepare(tasks: list, root: Path, *, dataset_root: Path | None = None,
             output: Path | None = None) -> Path:
     """Build Harbor tasks into ``output`` (default ``artifacts/harbor``), replacing it
@@ -77,6 +97,7 @@ def prepare(tasks: list, root: Path, *, dataset_root: Path | None = None,
                 template = source / "environment/workspace" / rubric["output"]
             copy(template, target / "tests/template.xlsx", hashes, dataset_root)
             pin_apt_snapshot(target / "environment/Dockerfile")
+            add_tmux(target / "environment/Dockerfile")
         manifest = {"harbor_version": "0.22.0", "task_version": "1.0.0",
                     "task_ids": [task.short_name for task in tasks],
                     "source_sha256": hashes}

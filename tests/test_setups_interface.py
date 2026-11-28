@@ -54,9 +54,9 @@ def test_fab_harness_matches_the_original_agent_config():
     }
 
 
-def test_terminus_2_is_registered_but_left_to_workstream_1():
-    with pytest.raises(NotImplementedError, match="Workstream 1"):
-        harnesses.agent_config(Setup(harness="terminus-2", model="m"))
+def test_terminus_2_is_registered():
+    config = harnesses.agent_config(Setup(harness="terminus-2", model="m"))
+    assert config["import_path"] == "financial_audit_bench.benchmark.terminus:AuditTerminus2"
 
 
 def test_outcomes_read_back_score_cost_runtime_and_setup(tmp_path):
