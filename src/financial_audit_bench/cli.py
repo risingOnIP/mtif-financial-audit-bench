@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_run_parser(subparsers)
     add_regrade_parser(subparsers)
     add_report_parser(subparsers)
+    add_compare_parser(subparsers)
     return parser
 
 
@@ -282,6 +283,31 @@ def report_command(args: argparse.Namespace) -> None:
         output = (single if single and (single / "run.json").is_file()
                   else Path("reports") / datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
     markdown, data = write_report(args.paths, output, seed=args.seed)
+    print(markdown.read_text(), end="")
+    print(f"Wrote {markdown} and {data}", flush=True)
+
+
+def add_compare_parser(subparsers) -> None:
+    parser = subparsers.add_parser(
+        "compare", help="Compare a before run with an after run on the tasks both ran.")
+    parser.add_argument("before", type=Path, help="Experiment directory or Harbor job directory.")
+    parser.add_argument("after", type=Path, help="Experiment directory or Harbor job directory.")
+    parser.add_argument("--pair", action="append", dest="pairs", metavar="BEFORE=AFTER",
+                        help="Pair setups by label when the two runs' labels differ; repeat for each pair.")
+    parser.add_argument("--output", type=Path,
+                        help="Directory for compare.md and compare.json (default: reports/compare-<timestamp>).")
+    parser.add_argument("--seed", type=int, default=0, help="Seed for bootstrap tests (default 0).")
+    parser.add_argument("--holm", action="store_true",
+                        help="Apply Holm's correction to p-values across the compared pairs.")
+    parser.set_defaults(func=compare_command)
+
+
+def compare_command(args: argparse.Namespace) -> None:
+    from financial_audit_bench.benchmark.compare import write_comparison
+
+    output = args.output or Path("reports") / ("compare-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
+    markdown, data = write_comparison(args.before, args.after, output, args.pairs, seed=args.seed,
+                                      holm=args.holm)
     print(markdown.read_text(), end="")
     print(f"Wrote {markdown} and {data}", flush=True)
 

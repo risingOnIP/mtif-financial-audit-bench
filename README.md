@@ -72,12 +72,69 @@ are several attempts). The report states its definitions at the top; in short:
   score 0. This matches the grader, which never grades a failed agent run and counts a missing
   reward as 0 in the job mean. A timeout is an audit not finished.
 - Ungraded trials (no `--grade`) are left out, and the report warns that it did so.
-- Trials that stopped at the model-call limit are counted per setup and marked in the task
-  grid. A failure there may mean the budget
+- Trials that stopped at the model-call limit are counted per setup, marked in the task grid,
+  and listed by `fab compare` when that changes between runs. A failure there may mean the budget
   was too small rather than a wrong answer. Harnesses that don't record why they stopped show
   "not recorded".
 - When setups ran different tasks, the report says so and adds a pass rate over the common tasks.
 - Cost is averaged only over trials with a recorded cost and shown as unknown otherwise.
+
+### Compare two runs
+
+```bash
+uv run fab compare experiments/<before> experiments/<after> [--pair BEFORE=AFTER ...]
+```
+
+Writes `compare.md` and `compare.json` (default `reports/compare-<timestamp>/`). Setups are
+paired by label; when the labels differ, name each pair with `--pair`. Only tasks both sides
+ran are compared, and the rest are listed. For each pair it shows the change in pass rate,
+mean score, agent runtime and cost (when both sides have one), and which tasks changed:
+with one attempt per task, fail↔pass flips listed apart from changes to or from errored
+(a crash is a different regression from a wrong answer); with several attempts, tasks whose
+pass fraction moved, largest change first. When both runs recorded their FAB code version, it
+says what changed under test (the agent prompt or agent code, with both commits) and warns when
+a run had uncommitted changes. It warns when the pair's recorded settings
+(model, harness, reasoning effort, temperature, budget, attempts, dataset revision) differ.
+
+### Reading the numbers
+
+FAB has 45 tasks, so a run is a small sample and the numbers move a lot by chance.
+
+- **One task is 2.2 points.** With one attempt per task, a single task flipping from fail to
+  pass moves the pass rate by 2.2 percentage points.
+- **Intervals are wide, and that is honest.** `fab report` shows each pass rate with a 95%
+  interval. At 22 of 45 the interval is about 35–63%: another 45 tasks like these could easily
+  land anywhere in it. Audit areas have about six tasks each, so their intervals are wider still.
+  Two setups whose intervals overlap heavily are not shown to differ. To test whether two setups
+  differ, use `fab compare`: it pairs them task by task, which is more sensitive than comparing
+  intervals.
+- **A change has to be large to show up.** In `fab compare`, at least 6 tasks must flip the same
+  way with none flipping back (13.3 points) before any pass-rate change reaches p < 0.05. If some
+  tasks flip each way, the net has to be bigger: with 10 flips in total, 9 vs 1 is needed. Each
+  comparison prints this "sensitivity" line for its own numbers.
+- **"Not distinguishable from noise" does not mean "no change".** It means this sample is too
+  small to tell. A real effect of a few points will usually look like this on 45 tasks.
+- **Use `--n-attempts 3` or more to compare changes.** A model does not give the same answer every
+  time, so one run can flip tasks by luck. Several attempts per task measure each task's pass
+  rate instead of one coin toss, and the tests then use those per-task rates.
+
+Which test is used:
+
+- **p-values always come from exact tests; the bootstrap gives intervals only.** Exact tests stay
+  honest on a handful of tasks, where bootstrap p-values are badly overconfident.
+- **Report intervals.** One attempt per task: a Wilson interval over tasks. Several attempts, and
+  mean score: a bootstrap that resamples whole tasks, because attempts on the same task share its
+  difficulty and are not independent. A bootstrap with no spread (for example every task at 0)
+  falls back to a Wilson interval over tasks, or is reported as not estimable for mean score.
+  Intervals resting on fewer than 10 tasks are marked † as approximate.
+- **Compare, one attempt on both sides.** An exact McNemar test on the tasks whose pass/not-pass
+  outcome changed (errored counts as not-pass).
+- **Compare, several attempts, and mean score.** An exact sign test: count the tasks that went up
+  and the tasks that went down (ties are dropped) and ask whether that split could be chance. With
+  one pass/fail attempt per task this is the same McNemar test.
+- "Likely real" means p < 0.05. Bootstraps use a fixed seed (`--seed`, default 0) recorded in the
+  JSON, so results are reproducible. Comparing several pairs at once tests several hypotheses; add
+  `--holm` to correct the p-values for that.
 
 ## Generate synthetic binders
 
