@@ -38,6 +38,19 @@ Pass the model name directly, including its provider prefix when needed
 (e.g. `openrouter/google/gemini-3.8-flash`). Reasoning effort defaults to `medium`;
 use `--num-workers` to set the number of concurrent tasks.
 
+### Several setups at once
+
+```bash
+uv run fab run-setups setups.toml --grade
+```
+
+Runs every harness + model setup in the file (see `setups.example.toml`) on the same tasks,
+in parallel, one Harbor job each, then grades each job. `experiments/<run>/run.json` lists every
+job with its setup and the run-wide options. Task selection, `--grade` and `--n-attempts` work
+as in `fab run`; `--num-workers` is per setup. Each setup's Harbor output goes to
+`experiments/<run>/<job>.harbor.log`. A setup that fails doesn't stop the others; the command
+lists the failures at the end.
+
 ### OpenRouter
 
 Set `FAB_OPENROUTER_STREAM=1` in `.env` for OpenRouter models. Long silent reasoning
