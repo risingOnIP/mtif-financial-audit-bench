@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shlex
 import time
 from datetime import UTC, datetime
@@ -37,9 +38,19 @@ BASH_TOOL_SCHEMA = {
 }
 
 
+SHARED_PROMPT_SECTIONS = ("role", "notes", "tools")
+
+
 def load_prompt(name: str) -> str:
-    text = Path(__file__).with_name("prompts.txt").read_text().split(f"=== {name} ===\n", 1)[1]
-    return text.split("\n=== ", 1)[0].strip().format(completion_signal=COMPLETION_SIGNAL)
+    """Render one ``=== name ===`` section of prompts.txt.
+
+    ``role``, ``notes`` and ``tools`` are shared by every harness's prompt, so FAB's
+    system prompt and the audit notes other harnesses get cannot drift apart.
+    """
+    parts = re.split(r"^=== (\w+) ===\n", Path(__file__).with_name("prompts.txt").read_text(), flags=re.M)
+    sections = {parts[i]: parts[i + 1].strip() for i in range(1, len(parts), 2)}
+    shared = {key: sections[key] for key in SHARED_PROMPT_SECTIONS}
+    return sections[name].format(completion_signal=COMPLETION_SIGNAL, **shared)
 
 
 def truncate_output(text: str | None) -> str:
