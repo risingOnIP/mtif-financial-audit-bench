@@ -30,7 +30,8 @@ jobs:
 
   smoke:
     # One real task end to end. Without an API key it runs Harbor's no-op agent, which
-    # still builds the task image, runs the sandbox and grades the (empty) workpaper.
+    # still builds the task image, runs the sandbox and grades the (empty) workpaper, and the
+    # integration test, which runs both harnesses against a scripted model and grades them.
     # With the OPENROUTER_API_KEY secret it also runs FAB's agent and Terminus-2 on the
     # same task with one model, in parallel, and reports both. The judge goes through
     # OpenRouter too, so no OpenAI key is needed.
@@ -55,6 +56,11 @@ jobs:
 
       - name: No-op agent, one task, graded
         run: uv run fab run --agent nop --limit 1 --grade
+
+      - name: Both harnesses end to end with a scripted model (no API key)
+        # tests/test_integration_end_to_end.py: FAB's agent and Terminus-2 solve the cash task
+        # against a local fake model through run-setups, grade 1.0, then report and compare.
+        run: uv run pytest -m integration -q
 
       - name: FAB agent and Terminus-2 in parallel, one task, graded
         if: env.OPENROUTER_API_KEY != ''
