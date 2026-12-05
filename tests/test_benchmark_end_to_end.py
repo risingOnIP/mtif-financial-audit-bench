@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import sys
 from dataclasses import replace
 from types import SimpleNamespace
 import pytest
@@ -401,6 +402,8 @@ def test_local_regrade_updates_native_results_and_preserves_source(checkout, mon
         assert next(iter(result.stats.evals.values())).metrics == [{"mean": .5}]
 
 
+@pytest.mark.skipif(sys.platform == "win32" and not sys.flags.utf8_mode,
+                    reason="Harbor reads the UTF-8 task files with the default encoding; on Windows set PYTHONUTF8=1")
 @pytest.mark.parametrize("review", [False, True])
 def test_released_tasks_build_from_external_cache_without_mutating_it(tmp_path, benchmark_dataset, review):
     name = "manufacturing_v1_01_cash" + ("_review" if review else "")

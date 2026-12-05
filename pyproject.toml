@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-fab = "financial_audit_bench.cli:main"
+fab = "financial_audit_bench.cli:entry_point"
 
 [project.optional-dependencies]
 legacy = [
