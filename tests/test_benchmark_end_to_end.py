@@ -498,7 +498,14 @@ def test_run_setups_finishes_the_other_setups_when_one_fails(checkout, monkeypat
 
 
 def test_run_setups_rejects_a_setup_its_harness_cannot_run_before_building(checkout, monkeypatch):
-    (checkout / "setups.toml").write_text('[[setup]]\nharness = "terminus-2"\nmodel = "m"\n')
+    from financial_audit_bench.benchmark import harnesses
+
+    def not_ready(setup):
+        raise NotImplementedError("harness not wired up yet")
+
+    # A test-only harness, so this keeps working as real harnesses get implemented.
+    monkeypatch.setitem(harnesses.HARNESSES, "not-ready", not_ready)
+    (checkout / "setups.toml").write_text('[[setup]]\nharness = "not-ready"\nmodel = "m"\n')
     monkeypatch.setattr(cli, "prepare", lambda *_a, **_k: pytest.fail("must not build"))
     monkeypatch.setattr("sys.argv", ["fab", "run-setups", "setups.toml"])
     with pytest.raises(NotImplementedError):

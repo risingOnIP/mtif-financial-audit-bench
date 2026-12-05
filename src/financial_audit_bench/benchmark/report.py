@@ -36,7 +36,7 @@ DEFINITIONS = {
     "confidence_interval": ("95% interval for the rate over tasks like these. One attempt per task: Wilson "
                             "interval. Several attempts, and mean score: bootstrap resampling whole tasks."),
     "agent_runtime": "Agent execution time only, averaged over trials that did not error.",
-    "wall_time": "Trial start to finish, including Docker setup and waiting for grading.",
+    "wall_time": "Trial start to the end of the agent's run, including Docker setup; grading is not included.",
     "cost": "Mean over trials with a recorded cost; unknown when none was recorded.",
 }
 
@@ -95,7 +95,7 @@ def _missing(task: str | None) -> Trial:
 
 
 def _read_json(path: Path) -> dict:
-    return json.loads(path.read_text()) if path.is_file() else {}
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def _setup_of(job: Path, entry: dict) -> Setup | None:
@@ -145,7 +145,7 @@ def load_setups(paths: list[Path]) -> list[SetupResult]:
     for path in paths:
         path = path.resolve()
         if (path / "run.json").is_file():
-            run = json.loads((path / "run.json").read_text())
+            run = json.loads((path / "run.json").read_text(encoding="utf-8"))
             root = path.parents[1]  # experiments/<run_id> -> checkout root
             # The Hugging Face snapshot directory name is the dataset revision.
             dataset = Path(run["dataset_path"]).name if run.get("dataset_path") else None
@@ -400,6 +400,6 @@ def write_report(paths: list[Path], output: Path, seed: int = 0) -> tuple[Path, 
         raise ValueError("No jobs found in the given paths")
     output.mkdir(parents=True, exist_ok=True)
     markdown, data = output / "report.md", output / "report.json"
-    markdown.write_text(render_markdown(report))
+    markdown.write_text(render_markdown(report), encoding="utf-8")
     data.write_text(json.dumps(report, indent=2) + "\n")
     return markdown, data

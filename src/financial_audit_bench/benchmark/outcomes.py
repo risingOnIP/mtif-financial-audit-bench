@@ -31,7 +31,9 @@ class TaskOutcome:
     # Why the agent stopped, if its harness records it (FAB's agent: completed, max_model_calls,
     # error or cancelled); None otherwise.
     termination_reason: str | None = None
-    wall_sec: float | None = None  # trial start to finish, including setup and grading
+    # Trial start to the end of the agent's run: Docker and agent setup plus the agent itself.
+    # Grading is left out, since local grading (and fab regrade) rewrites the trial's end time.
+    wall_sec: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -69,8 +71,9 @@ def load_job_outcomes(job_dir: Path) -> list[TaskOutcome]:
         timing = trial.agent_execution
         runtime = ((timing.finished_at - timing.started_at).total_seconds()
                    if timing and timing.started_at and timing.finished_at else None)
-        wall = ((trial.finished_at - trial.started_at).total_seconds()
-                if trial.started_at and trial.finished_at else None)
+        agent_end = timing.finished_at if timing else None
+        wall = ((agent_end - trial.started_at).total_seconds()
+                if trial.started_at and agent_end else None)
         reason = ((trial.agent_result.metadata or {}).get("termination_reason")
                   if trial.agent_result else None)
         outcomes.append(TaskOutcome(

@@ -443,6 +443,6 @@ def write_comparison(before: Path, after: Path, output: Path, pairs: list[str] |
     comparison = build_comparison(before, after, pairs, seed=seed, holm=holm)
     output.mkdir(parents=True, exist_ok=True)
     markdown, data = output / "compare.md", output / "compare.json"
-    markdown.write_text(render_markdown(comparison))
+    markdown.write_text(render_markdown(comparison), encoding="utf-8")
     data.write_text(json.dumps(comparison, indent=2) + "\n")
     return markdown, data

@@ -355,7 +355,7 @@ def report_command(args: argparse.Namespace) -> None:
         output = (single if single and (single / "run.json").is_file()
                   else Path("reports") / datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
     markdown, data = write_report(args.paths, output, seed=args.seed)
-    print(markdown.read_text(), end="")
+    print(markdown.read_text(encoding="utf-8"), end="")
     print(f"Wrote {markdown} and {data}", flush=True)
 
 
@@ -380,7 +380,7 @@ def compare_command(args: argparse.Namespace) -> None:
     output = args.output or Path("reports") / ("compare-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
     markdown, data = write_comparison(args.before, args.after, output, args.pairs, seed=args.seed,
                                       holm=args.holm)
-    print(markdown.read_text(), end="")
+    print(markdown.read_text(encoding="utf-8"), end="")
     print(f"Wrote {markdown} and {data}", flush=True)
 
 
@@ -418,6 +418,11 @@ def generate_synthetic_binder_command(args: argparse.Namespace) -> None:
 
 
 def main():
+    # Reports print characters such as → that a Windows console code page can't encode;
+    # replace them there rather than crash after the files are written.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = build_parser()
     args = parser.parse_args()
     load_dotenv(Path.cwd() / ".env")

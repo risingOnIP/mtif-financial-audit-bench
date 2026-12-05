@@ -82,7 +82,7 @@ uv run fab report experiments/<run> [experiments/<run> | jobs/<job> ...]
 
 Writes `report.md` and `report.json` (into the experiment directory when given one, otherwise
 `reports/<timestamp>/`): per setup the pass rate, mean score, mean cost, and agent runtime
-(agent execution only; wall time, which includes Docker setup and the grading queue, is shown
+(agent execution only; wall time, which adds Docker and agent setup but not grading, is shown
 separately), plus pass rate by audit area and a task-by-setup grid (`passes/attempts` when there
 are several attempts). The report states its definitions at the top; in short:
 

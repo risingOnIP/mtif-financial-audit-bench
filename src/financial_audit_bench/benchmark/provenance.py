@@ -21,7 +21,9 @@ def code_version(package: Path = PACKAGE_DIR) -> dict:
     hashes of the audit agent's prompt and code (the usual change under test), and dependency
     versions. Git fields are null unless the package is a tracked part of a git checkout."""
     def read(path: Path) -> str | None:
-        return _sha256(path.read_bytes()) if path.is_file() else None
+        # Windows checkouts (core.autocrlf) store CRLF; hash LF so the same commit hashes the
+        # same on every machine.
+        return _sha256(path.read_bytes().replace(b"\r\n", b"\n")) if path.is_file() else None
 
     def git(*command: str) -> str | None:
         try:
