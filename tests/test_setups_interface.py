@@ -108,5 +108,28 @@ def test_outcomes_read_back_why_the_agent_stopped_and_wall_time(tmp_path):
         (job / name / "result.json").write_text(trial.model_dump_json())
     write_setup(job, Setup(model="gpt-test"))
     limited, other = load_job_outcomes(job)
-    assert (limited.termination_reason, limited.runtime_sec, limited.wall_sec) == ("max_model_calls", 40.0, 300.0)
+    assert (limited.termination_reason, limited.runtime_sec, limited.wall_sec) == ("max_model_calls", 40.0, 140.0)  # setup + agent, not grading
     assert other.termination_reason is None  # harnesses that don't say why they stopped
+
+
+def test_wall_time_is_unchanged_by_a_later_regrade(tmp_path):
+    from harbor.models.trial.result import TrialResult
+
+    job = tmp_path / "20261205-regrade-fab-gpt-test"
+    start = datetime(2026, 11, 23, tzinfo=UTC)
+    trial = TrialResult.model_validate({
+        "task_name": "local/cash", "trial_name": "cash__a",
+        "trial_uri": "file:///x", "task_id": {"path": "x"}, "task_checksum": "0",
+        "config": {"task": {"path": "x"}},
+        "agent_info": {"name": "financial-audit", "version": "1.0.0"},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        # fab regrade keeps the original start but sets finished_at to when it graded, days later.
+        "started_at": start.isoformat(), "finished_at": (start + timedelta(days=12)).isoformat(),
+        "agent_execution": {"started_at": (start + timedelta(seconds=60)).isoformat(),
+                            "finished_at": (start + timedelta(seconds=600)).isoformat()},
+    })
+    (job / "cash__a").mkdir(parents=True)
+    (job / "cash__a" / "result.json").write_text(trial.model_dump_json())
+    write_setup(job, Setup(model="gpt-test"))
+    [outcome] = load_job_outcomes(job)
+    assert (outcome.runtime_sec, outcome.wall_sec) == (540.0, 600.0)

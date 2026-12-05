@@ -2,7 +2,9 @@
 
 import asyncio
 
+import pytest
 from harbor.agents.factory import AgentFactory
+from harbor.models.agent.context import AgentContext
 from harbor.agents.terminus_2 import Terminus2
 from harbor.models.trial.config import AgentConfig
 
@@ -57,9 +59,35 @@ def test_audit_terminus_2_prepends_the_audit_notes(monkeypatch):
 
     monkeypatch.setattr(Terminus2, "run", fake_run)
     agent = object.__new__(terminus.AuditTerminus2)
+    agent._n_episodes, agent._max_episodes = 1, 10
     asyncio.run(agent.run("Complete the cash workpaper.", None, None))
     assert seen["instruction"].startswith(load_prompt("audit_notes"))
     assert seen["instruction"].endswith("# Task\n\nComplete the cash workpaper.")
+
+
+@pytest.mark.parametrize("episodes,outcome,reason", [
+    (3, None, "completed"),
+    (10, None, "max_turns"),
+    (2, RuntimeError("model call failed"), "error"),
+    (2, asyncio.CancelledError(), "cancelled"),
+])
+def test_audit_terminus_2_records_why_it_stopped(monkeypatch, episodes, outcome, reason):
+    async def fake_run(self, instruction, environment, context):
+        self._n_episodes = episodes
+        context.metadata = {"n_episodes": episodes}  # Terminus-2 replaces metadata at the end
+        if outcome is not None:
+            raise outcome
+
+    monkeypatch.setattr(Terminus2, "run", fake_run)
+    agent = object.__new__(terminus.AuditTerminus2)
+    agent._n_episodes, agent._max_episodes = 0, 10
+    context = AgentContext()
+    if outcome is None:
+        asyncio.run(agent.run("task", None, context))
+    else:
+        with pytest.raises(type(outcome)):
+            asyncio.run(agent.run("task", None, context))
+    assert context.metadata == {"n_episodes": episodes, "termination_reason": reason}
 
 
 def test_tmux_is_installed_after_the_snapshot_pin(tmp_path):

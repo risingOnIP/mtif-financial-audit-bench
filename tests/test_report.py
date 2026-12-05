@@ -116,8 +116,9 @@ def test_errors_count_as_failures_and_unknown_cost_stays_unknown(experiment):
 def test_runtime_is_agent_execution_of_trials_that_finished(experiment):
     fab, free = build_report(load_setups([experiment]))["setups"]
     assert fab["mean_agent_seconds"] == pytest.approx(30)  # (40 + 20) / 2; the errored trial is excluded
-    assert fab["mean_wall_seconds"] == pytest.approx(fmean_wall := (340 + 320 + 300) / 3)
-    assert fmean_wall > 300  # wall time includes setup and the grading queue
+    # Wall time runs from trial start to the end of the agent (setup + agent, not grading);
+    # the errored trial never ran its agent, so it has none.
+    assert fab["mean_wall_seconds"] == pytest.approx((140 + 120) / 2)
     assert free["mean_agent_seconds"] == pytest.approx(30)  # the fast-crashing errored trial is excluded
 
 

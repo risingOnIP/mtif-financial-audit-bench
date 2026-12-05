@@ -14,8 +14,8 @@ name = "fab-deepseek"
 harness = "fab"
 model = "openrouter/deepseek/deepseek-v4.1-flash"
 
-# Available once Workstream 1 lands the terminus-2 harness.
-# [[setup]]
-# name = "terminus-deepseek"
-# harness = "terminus-2"
-# model = "openrouter/deepseek/deepseek-v4.1-flash"
+# Same model in Harbor's Terminus-2 harness, for a harness-vs-harness comparison.
+[[setup]]
+name = "terminus-deepseek"
+harness = "terminus-2"
+model = "openrouter/deepseek/deepseek-v4.1-flash"
