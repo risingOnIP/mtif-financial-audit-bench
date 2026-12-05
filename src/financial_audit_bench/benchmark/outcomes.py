@@ -28,6 +28,10 @@ class TaskOutcome:
     cost_usd: float | None
     runtime_sec: float | None  # agent execution time
     error: str | None        # exception type if the trial failed
+    # Why the agent stopped, if its harness records it (FAB's agent: completed, max_model_calls,
+    # error or cancelled); None otherwise.
+    termination_reason: str | None = None
+    wall_sec: float | None = None  # trial start to finish, including setup and grading
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -65,11 +69,16 @@ def load_job_outcomes(job_dir: Path) -> list[TaskOutcome]:
         timing = trial.agent_execution
         runtime = ((timing.finished_at - timing.started_at).total_seconds()
                    if timing and timing.started_at and timing.finished_at else None)
+        wall = ((trial.finished_at - trial.started_at).total_seconds()
+                if trial.started_at and trial.finished_at else None)
+        reason = ((trial.agent_result.metadata or {}).get("termination_reason")
+                  if trial.agent_result else None)
         outcomes.append(TaskOutcome(
             setup=setup.name, job=job_dir.name,
             task_id=trial.task_name.rsplit("/", 1)[-1], trial=trial.trial_name,
             score=score, passed=None if score is None else score == 1.0,
             cost_usd=trial.compute_token_cost_totals()[3],
             runtime_sec=runtime, error=error,
+            termination_reason=reason if isinstance(reason, str) else None, wall_sec=wall,
         ))
     return outcomes

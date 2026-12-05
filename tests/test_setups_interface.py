@@ -85,3 +85,28 @@ def test_outcomes_read_back_score_cost_runtime_and_setup(tmp_path):
         ("fab-gpt-test", "cash", True, 0.25, 90.0)
     assert (debt.task_id, debt.score, debt.passed, debt.cost_usd) == ("debt", 0.5, False, None)
     assert json.loads(json.dumps(cash.to_dict()))["job"] == job.name
+
+
+def test_outcomes_read_back_why_the_agent_stopped_and_wall_time(tmp_path):
+    from harbor.models.trial.result import TrialResult
+
+    job = tmp_path / "20261123-run-fab-gpt-test"
+    start = datetime(2026, 11, 23, tzinfo=UTC)
+    for name, reason in [("cash__a", "max_model_calls"), ("debt__b", None)]:
+        trial = TrialResult.model_validate({
+            "task_name": f"local/{name.split('__')[0]}", "trial_name": name,
+            "trial_uri": "file:///x", "task_id": {"path": "x"}, "task_checksum": "0",
+            "config": {"task": {"path": "x"}},
+            "agent_info": {"name": "financial-audit", "version": "1.0.0"},
+            "agent_result": {"metadata": {"termination_reason": reason} if reason else None},
+            "verifier_result": {"rewards": {"reward": 0.5}},
+            "started_at": start.isoformat(), "finished_at": (start + timedelta(seconds=300)).isoformat(),
+            "agent_execution": {"started_at": (start + timedelta(seconds=100)).isoformat(),
+                                "finished_at": (start + timedelta(seconds=140)).isoformat()},
+        })
+        (job / name).mkdir(parents=True)
+        (job / name / "result.json").write_text(trial.model_dump_json())
+    write_setup(job, Setup(model="gpt-test"))
+    limited, other = load_job_outcomes(job)
+    assert (limited.termination_reason, limited.runtime_sec, limited.wall_sec) == ("max_model_calls", 40.0, 300.0)
+    assert other.termination_reason is None  # harnesses that don't say why they stopped
