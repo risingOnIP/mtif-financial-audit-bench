@@ -21,6 +21,10 @@ cp .env.example .env
 
 Add your provider API keys to `.env`.
 
+On Windows, `fab` switches Python to UTF-8 mode itself, because the task files are UTF-8 and
+Windows' default encoding can't read them. To run the tests on Windows, turn it on for the
+shell first: `$env:PYTHONUTF8 = "1"` in PowerShell, then `uv run pytest`.
+
 Tasks are downloaded automatically from
 [Hugging Face](https://huggingface.co/datasets/modusaudit/FinancialAuditBench)
 when running the benchmark.

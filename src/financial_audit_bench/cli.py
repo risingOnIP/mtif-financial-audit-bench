@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -432,5 +433,15 @@ def main():
         parser.error(str(exc))
 
 
-if __name__ == "__main__":
+def entry_point() -> None:
+    """The ``fab`` command. On Windows, re-run in Python's UTF-8 mode first: FAB and Harbor read
+    the dataset's UTF-8 task files with the default encoding, which is cp1252 there and fails
+    on characters such as curly quotes. The environment variable also reaches Harbor's process."""
+    if sys.platform == "win32" and not sys.flags.utf8_mode:
+        command = [sys.executable, "-m", "financial_audit_bench.cli", *sys.argv[1:]]
+        raise SystemExit(subprocess.call(command, env={**os.environ, "PYTHONUTF8": "1"}))
     main()
+
+
+if __name__ == "__main__":
+    entry_point()

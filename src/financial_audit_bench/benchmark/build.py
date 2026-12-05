@@ -22,7 +22,8 @@ def copy(source: Path, target: Path, hashes: dict[str, str], root: Path) -> None
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
-    hashes[str(source.relative_to(root))] = digest(source)
+    # POSIX separators, so the manifest is the same whichever OS built the tasks.
+    hashes[source.relative_to(root).as_posix()] = digest(source)
 
 
 def copy_inputs(binder: str, target: Path, hashes: dict[str, str], root: Path) -> None:
