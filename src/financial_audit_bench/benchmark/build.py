@@ -55,22 +55,34 @@ def pin_apt_snapshot(dockerfile: Path) -> None:
 
 # Terminus-2 drives a tmux session. The sandbox has no network at run time, so tmux
 # is installed when the image is built. Every harness gets the same image.
-INSTALL_TMUX = ("RUN apt-get update && apt-get install -y --no-install-recommends tmux "
-                "&& rm -rf /var/lib/apt/lists/*")
+# The tmux version in the dataset-release snapshot (DEBIAN_SNAPSHOT), pinned so rebuilt
+# images match; images without the snapshot can't rely on it and get their repo's tmux.
+TMUX_VERSION = "3.5a-3"
 
 
-def add_tmux(dockerfile: Path) -> None:
-    """Install tmux right after the apt snapshot pin, or after the final FROM."""
+def _apt_install(package: str) -> str:
+    return f"RUN apt-get update && apt-get install -y --no-install-recommends {package} && rm -rf /var/lib/apt/lists/*"
+
+
+INSTALL_TMUX = _apt_install("tmux")
+INSTALL_TMUX_PINNED = _apt_install(f"tmux={TMUX_VERSION}")
+
+
+def add_tmux(dockerfile: Path) -> str:
+    """Install tmux right after the apt snapshot pin (exact version), or after the final FROM.
+    Returns the package installed, e.g. ``tmux=3.5a-3``."""
     lines = dockerfile.read_text().splitlines()
-    if INSTALL_TMUX in lines:
-        return
-    anchor = next((i for i, line in enumerate(lines) if line == SNAPSHOT_SOURCES), None)
-    if anchor is None:
-        anchor = max((i for i, line in enumerate(lines) if line.upper().startswith("FROM ")), default=None)
+    pinned = SNAPSHOT_SOURCES in lines
+    install, package = (INSTALL_TMUX_PINNED, f"tmux={TMUX_VERSION}") if pinned else (INSTALL_TMUX, "tmux")
+    if install in lines:
+        return package
+    anchor = lines.index(SNAPSHOT_SOURCES) if pinned else max(
+        (i for i, line in enumerate(lines) if line.upper().startswith("FROM ")), default=None)
     if anchor is None:
         raise ValueError(f"No FROM line in {dockerfile}")
-    lines.insert(anchor + 1, INSTALL_TMUX)
+    lines.insert(anchor + 1, install)
     dockerfile.write_text("\n".join(lines) + "\n")
+    return package
 
 
 def prepare(tasks: list, root: Path, *, dataset_root: Path | None = None,
@@ -86,6 +98,7 @@ def prepare(tasks: list, root: Path, *, dataset_root: Path | None = None,
     with tempfile.TemporaryDirectory(prefix=".harbor-build-", dir=output.parent) as directory:
         staging = Path(directory)
         hashes: dict[str, str] = {}
+        image_additions: dict[str, list[str]] = {}
         for task in tasks:
             source = task.paths.task_dir
             target = staging / task.short_name
@@ -97,10 +110,12 @@ def prepare(tasks: list, root: Path, *, dataset_root: Path | None = None,
                 template = source / "environment/workspace" / rubric["output"]
             copy(template, target / "tests/template.xlsx", hashes, dataset_root)
             pin_apt_snapshot(target / "environment/Dockerfile")
-            add_tmux(target / "environment/Dockerfile")
+            image_additions[task.short_name] = [add_tmux(target / "environment/Dockerfile")]
         manifest = {"harbor_version": "0.22.0", "task_version": "1.0.0",
                     "task_ids": [task.short_name for task in tasks],
-                    "source_sha256": hashes}
+                    "source_sha256": hashes,
+                    # Packages added to each task's image on top of the dataset's Dockerfile.
+                    "image_additions": image_additions}
         (staging / MARKER).write_text(json.dumps(manifest, indent=2) + "\n")
         if output.exists():
             shutil.rmtree(output)
