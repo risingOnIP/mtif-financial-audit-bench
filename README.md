@@ -73,6 +73,30 @@ Optional settings:
 Grading starts after each model job finishes. Recalculation uses shared batches
 of up to 32 workbooks, followed by parallel grading controlled by `--num-workers`.
 
+### Report
+
+```bash
+uv run fab report experiments/<run> [experiments/<run> | jobs/<job> ...]
+```
+
+Writes `report.md` and `report.json` (into the experiment directory when given one, otherwise
+`reports/<timestamp>/`): per setup the pass rate, mean score, mean cost, and agent runtime
+(agent execution only; wall time, which includes Docker setup and the grading queue, is shown
+separately), plus pass rate by audit area and a task-by-setup grid (`passes/attempts` when there
+are several attempts). The report states its definitions at the top; in short:
+
+- A pass means every rubric check passed (reward 1.0); mean score is partial credit.
+- Errored trials, including expected trials with no result on disk, count as failures with
+  score 0. This matches the grader, which never grades a failed agent run and counts a missing
+  reward as 0 in the job mean. A timeout is an audit not finished.
+- Ungraded trials (no `--grade`) are left out, and the report warns that it did so.
+- Trials that stopped at the model-call limit are counted per setup and marked in the task
+  grid. A failure there may mean the budget
+  was too small rather than a wrong answer. Harnesses that don't record why they stopped show
+  "not recorded".
+- When setups ran different tasks, the report says so and adds a pass rate over the common tasks.
+- Cost is averaged only over trials with a recorded cost and shown as unknown otherwise.
+
 ## Generate synthetic binders
 
 ```bash

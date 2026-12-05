@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_run_parser(subparsers)
     add_run_setups_parser(subparsers)
     add_regrade_parser(subparsers)
+    add_report_parser(subparsers)
     return parser
 
 
@@ -330,6 +331,31 @@ def regrade_benchmark(args: argparse.Namespace) -> None:
     copy_job(source, output)
     grade_job(output, tasks, args.num_workers)
     require_completed_job(output)
+
+
+def add_report_parser(subparsers) -> None:
+    parser = subparsers.add_parser(
+        "report", help="Summarize finished runs: pass rate, score, cost and runtime per setup.")
+    parser.add_argument("paths", nargs="+", type=Path,
+                        help="Experiment directories (experiments/<run>) and/or Harbor job directories (jobs/<job>).")
+    parser.add_argument("--output", type=Path,
+                        help="Directory for report.md and report.json (default: the experiment directory "
+                             "when given exactly one, otherwise reports/<timestamp>).")
+    parser.add_argument("--seed", type=int, default=0, help="Seed for bootstrap intervals (default 0).")
+    parser.set_defaults(func=report_command)
+
+
+def report_command(args: argparse.Namespace) -> None:
+    from financial_audit_bench.benchmark.report import write_report
+
+    output = args.output
+    if output is None:
+        single = args.paths[0] if len(args.paths) == 1 else None
+        output = (single if single and (single / "run.json").is_file()
+                  else Path("reports") / datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
+    markdown, data = write_report(args.paths, output, seed=args.seed)
+    print(markdown.read_text(), end="")
+    print(f"Wrote {markdown} and {data}", flush=True)
 
 
 def add_generate_synthetic_binder_parser(subparsers):
