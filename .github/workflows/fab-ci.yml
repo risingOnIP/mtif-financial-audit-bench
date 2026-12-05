@@ -32,12 +32,16 @@ jobs:
     # One real task end to end. Without an API key it runs Harbor's no-op agent, which
     # still builds the task image, runs the sandbox and grades the (empty) workpaper.
     # With the OPENROUTER_API_KEY secret it also runs FAB's agent and Terminus-2 on the
-    # same task with one model, in parallel, and reports both.
+    # same task with one model, in parallel, and reports both. The judge goes through
+    # OpenRouter too, so no OpenAI key is needed.
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       FAB_OPENROUTER_STREAM: "1"
+      # Grading's semantic checks use FAB's judge (gpt-5.6-luna), which calls OpenAI directly
+      # by default. Route the same judge model through OpenRouter, so one key covers it.
+      FAB_JUDGE_MODEL: openrouter/openai/gpt-5.6-luna
       SMOKE_MODEL: ${{ vars.FAB_SMOKE_MODEL || 'openrouter/deepseek/deepseek-v4.1-flash' }}
     steps:
       - uses: actions/checkout@v4
