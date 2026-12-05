@@ -18,6 +18,7 @@ from financial_audit_bench.benchmark.build import MARKER, prepare
 from financial_audit_bench.benchmark.dataset import DATASET_REVISION, resolve_dataset
 from financial_audit_bench.benchmark.harnesses import require_harness
 from financial_audit_bench.benchmark.outcomes import write_setup
+from financial_audit_bench.benchmark.provenance import code_version
 from financial_audit_bench.benchmark.setups import DEFAULT_HARNESS, Setup, load_setups, slug
 from financial_audit_bench.benchmark.grading.local import (
     copy_job,
@@ -131,6 +132,7 @@ class RunContext:
     def write_metadata(self, jobs: list[dict], *, grade: bool, options: RunOptions | None = None) -> None:
         (self.experiment / "run.json").write_text(json.dumps({
             "kind": "benchmark_run", "run_id": self.run_id, "local_grading": grade,
+            "code": code_version(),
             # Run-wide options, so readers know e.g. how many attempts each task should have.
             **({"options": asdict(options)} if options else {}),
             "dataset_path": str(self.dataset_root),
@@ -318,7 +320,7 @@ def regrade_benchmark(args: argparse.Namespace) -> None:
     experiment = root / "experiments" / run_id
     experiment.mkdir(parents=True)
     (experiment / "run.json").write_text(json.dumps({
-        "kind": "regrade", "run_id": run_id,
+        "kind": "regrade", "run_id": run_id, "code": code_version(),
         "dataset_path": str(dataset_root),
         "source_job": {"path": str(source), "id": source_id},
         "jobs": [{"path": f"jobs/{name}"}],

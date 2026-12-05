@@ -34,6 +34,11 @@ uv run fab run --model gpt-6-astra --reasoning-effort medium --grade
 Results are saved in `jobs/`. Omit `--grade` to skip grading; add `--review`
 to run review tasks.
 
+Each run's `experiments/<run>/run.json` also records the FAB code it used: the git commit,
+whether the package source had uncommitted changes (and a hash of them), SHA-256 hashes of the
+agent's prompt (`benchmark/prompts.txt`) and code (`benchmark/agent.py`), and the installed
+harbor, litellm and openai versions with a hash of `uv.lock`.
+
 Pass the model name directly, including its provider prefix when needed
 (e.g. `openrouter/google/gemini-3.8-flash`). Reasoning effort defaults to `medium`;
 use `--num-workers` to set the number of concurrent tasks.
