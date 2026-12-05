@@ -102,7 +102,7 @@ def test_audit_area_comes_from_the_task_id(binder, review):
 
 
 def test_errors_count_as_failures_and_unknown_cost_stays_unknown(experiment):
-    fab, free = build_report(load_setups([experiment]))["setups"]
+    fab, _ = build_report(load_setups([experiment]))["setups"]
 
     assert (fab["label"], fab["harness"], fab["model"]) == ("claude-haiku-5-5", "fab", "claude-haiku-5-5")
     assert (fab["tasks"], fab["trials"], fab["passed"], fab["errored"], fab["missing"]) == (3, 3, 1, 1, 0)

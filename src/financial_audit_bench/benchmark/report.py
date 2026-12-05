@@ -8,9 +8,19 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from statistics import fmean
 
-from financial_audit_bench.benchmark.outcomes import SETUP_FILE, TaskOutcome, load_job_outcomes, read_setup
+from financial_audit_bench.benchmark.outcomes import (
+    SETUP_FILE,
+    TaskOutcome,
+    load_job_outcomes,
+    read_setup,
+)
 from financial_audit_bench.benchmark.setups import Setup
-from financial_audit_bench.benchmark.stats import DEFAULT_REPS, FEW_TASKS, task_bootstrap, wilson_interval
+from financial_audit_bench.benchmark.stats import (
+    DEFAULT_REPS,
+    FEW_TASKS,
+    task_bootstrap,
+    wilson_interval,
+)
 
 SCHEMA_VERSION = 1
 RUN_ID_PREFIX = re.compile(r"^\d{8}-\d{6}-\d{6}-")
