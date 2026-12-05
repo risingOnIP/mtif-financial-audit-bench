@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import json
-from statistics import fmean
 from pathlib import Path
+from statistics import fmean
 
 from financial_audit_bench.benchmark.report import (
     DEFINITIONS as REPORT_DEFINITIONS,

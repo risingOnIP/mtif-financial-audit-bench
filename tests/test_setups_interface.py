@@ -6,7 +6,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from financial_audit_bench.benchmark import harnesses
-from financial_audit_bench.benchmark.outcomes import load_job_outcomes, read_setup, write_setup
+from financial_audit_bench.benchmark.outcomes import (
+    load_job_outcomes,
+    read_setup,
+    write_setup,
+)
 from financial_audit_bench.benchmark.setups import Setup, load_setups
 
 

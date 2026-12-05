@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 from harbor.agents.factory import AgentFactory
-from harbor.models.agent.context import AgentContext
 from harbor.agents.terminus_2 import Terminus2
+from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
 
 from financial_audit_bench.benchmark import harnesses, terminus

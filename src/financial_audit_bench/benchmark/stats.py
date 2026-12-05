@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable, Sequence
 from statistics import fmean
-from typing import Callable, Sequence
 
 Z_95 = 1.959963984540054
 ALPHA = 0.05
@@ -56,8 +56,8 @@ def min_one_way_flips(alpha: float = ALPHA) -> int:
 
 def _percentile_interval(samples: list[float], alpha: float) -> tuple[float, float]:
     samples = sorted(samples)
-    low = samples[int(math.floor(alpha / 2 * len(samples)))]
-    high = samples[min(len(samples) - 1, int(math.ceil((1 - alpha / 2) * len(samples))) - 1)]
+    low = samples[math.floor(alpha / 2 * len(samples))]
+    high = samples[min(len(samples) - 1, math.ceil((1 - alpha / 2) * len(samples)) - 1)]
     return low, high
 
 
