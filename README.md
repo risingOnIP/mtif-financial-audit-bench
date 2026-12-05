@@ -38,6 +38,15 @@ uv run fab run --model gpt-6-astra --reasoning-effort medium --grade
 Results are saved in `jobs/`. Omit `--grade` to skip grading; add `--review`
 to run review tasks.
 
+`--harness` picks the agent harness that drives the model: `fab` (the default, FAB's own audit
+agent) or `terminus-2` (Harbor's general-purpose terminal agent). Both get the same tasks, the
+same audit notes, the same task image and the same grading, so their results compare directly.
+To add another Harbor agent, see [Adding a Harbor agent](docs/adding-a-harbor-agent.md).
+
+```bash
+uv run fab run --harness terminus-2 --model openrouter/deepseek/deepseek-v4.1-flash --grade
+```
+
 Each run's `experiments/<run>/run.json` also records the FAB code it used: the git commit,
 whether the package source had uncommitted changes (and a hash of them), SHA-256 hashes of the
 agent's prompt (`benchmark/prompts.txt`) and code (`benchmark/agent.py`), and the installed
@@ -167,7 +176,7 @@ uv run fab generate-synthetic-binder manufacturing generated_binders/demo --seed
 
 ## Documentation
 
-- [Harness comparison workstreams (this fork)](docs/workstreams.md)
+- [Harness comparisons: what was built, tests and CI (this fork)](docs/workstreams.md)
 - [Tasks and grading](docs/benchmark-tasks.md)
 - [Published agent trajectories](https://huggingface.co/datasets/modusaudit/FinancialAuditBench-Trajectories)
 - [Synthetic binder generation](src/financial_audit_bench/synthetic_binders/README.md)
