@@ -1,0 +1,143 @@
+name: FAB before/after compare
+
+# When a pull request changes FAB's agent (its prompt, tools, harnesses or other code), run
+# the same setups on the same tasks with the base branch's code ("before") and the PR's code
+# ("after"), then `fab compare` the two runs. The comparison goes in the run summary and as a
+# comment on the PR, so a reviewer sees which tasks flipped and whether pass rate, score, cost
+# or runtime changed, and whether each change is likely real.
+#
+# It needs the OPENROUTER_API_KEY repository secret (models and the grading judge both go
+# through OpenRouter). Without it the job says so and passes. Tune it with repository
+# variables: FAB_COMPARE_MODEL (default deepseek v4.1 flash) and FAB_COMPARE_LIMIT (tasks,
+# default 5). Run it by hand from the Actions tab to compare any two refs.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/financial_audit_bench/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/fab-compare.yml"
+  workflow_dispatch:
+    inputs:
+      before:
+        description: "Ref to compare from"
+        default: main
+      after:
+        description: "Ref to compare to"
+        default: main
+
+concurrency:
+  group: fab-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      FAB_OPENROUTER_STREAM: "1"
+      FAB_JUDGE_MODEL: openrouter/openai/gpt-5.6-luna
+      COMPARE_MODEL: ${{ vars.FAB_COMPARE_MODEL || 'openrouter/deepseek/deepseek-v4.1-flash' }}
+      COMPARE_LIMIT: ${{ vars.FAB_COMPARE_LIMIT || '5' }}
+      BEFORE_REF: ${{ github.event.pull_request.base.sha || inputs.before }}
+      AFTER_REF: ${{ github.event.pull_request.head.sha || inputs.after }}
+    steps:
+      - name: Skip without an API key
+        if: env.OPENROUTER_API_KEY == ''
+        run: |
+          echo "Skipped: set the OPENROUTER_API_KEY repository secret to compare this change's results with the base branch's." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v4
+        if: env.OPENROUTER_API_KEY != ''
+        with:
+          ref: ${{ env.BEFORE_REF }}
+          path: before
+      - uses: actions/checkout@v4
+        if: env.OPENROUTER_API_KEY != ''
+        with:
+          ref: ${{ env.AFTER_REF }}
+          path: after
+      - uses: astral-sh/setup-uv@v6
+        if: env.OPENROUTER_API_KEY != ''
+        with:
+          python-version: "3.12"
+      - name: Install LibreOffice for grading
+        if: env.OPENROUTER_API_KEY != ''
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
+
+      - name: Write the setups both runs use
+        if: env.OPENROUTER_API_KEY != ''
+        run: |
+          # Same names in both runs, so fab compare pairs them.
+          cat > "$RUNNER_TEMP/compare-setups.toml" <<EOF
+          [[setup]]
+          name = "fab"
+          harness = "fab"
+          model = "$COMPARE_MODEL"
+
+          [[setup]]
+          name = "terminus-2"
+          harness = "terminus-2"
+          model = "$COMPARE_MODEL"
+          EOF
+
+      - name: Run before (base code)
+        if: env.OPENROUTER_API_KEY != ''
+        working-directory: before
+        run: |
+          uv sync --locked
+          uv run fab run-setups "$RUNNER_TEMP/compare-setups.toml" --limit "$COMPARE_LIMIT" --grade
+
+      - name: Run after (this change's code)
+        if: env.OPENROUTER_API_KEY != ''
+        working-directory: after
+        run: |
+          uv sync --locked
+          uv run fab run-setups "$RUNNER_TEMP/compare-setups.toml" --limit "$COMPARE_LIMIT" --grade
+
+      - name: Compare
+        if: env.OPENROUTER_API_KEY != ''
+        working-directory: after
+        run: |
+          before=$(ls -td ../before/experiments/*/ | head -1)
+          after=$(ls -td experiments/*/ | head -1)
+          uv run fab compare "$before" "$after" --output compare
+          {
+            echo "## Before/after: \`${BEFORE_REF:0:7}\` → \`${AFTER_REF:0:7}\`"
+            echo
+            echo "$COMPARE_LIMIT tasks, model \`$COMPARE_MODEL\`, FAB's agent and Terminus-2."
+            echo
+            cat compare/compare.md
+          } > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the pull request
+        if: env.OPENROUTER_API_KEY != '' && github.event_name == 'pull_request'
+        working-directory: after
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # One comment per PR, updated on each push.
+          gh pr comment "$PR" --body-file "$RUNNER_TEMP/comment.md" --edit-last --create-if-none \
+            || gh pr comment "$PR" --body-file "$RUNNER_TEMP/comment.md"
+
+      - name: Upload runs
+        if: always() && env.OPENROUTER_API_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: compare-runs
+          path: |
+            before/jobs/
+            before/experiments/
+            after/jobs/
+            after/experiments/
+            after/compare/
+          if-no-files-found: ignore
+          retention-days: 14
