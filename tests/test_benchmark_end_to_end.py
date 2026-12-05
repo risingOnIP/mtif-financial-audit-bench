@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 from dataclasses import replace
 from types import SimpleNamespace
 import pytest
@@ -29,6 +31,7 @@ from harbor.viewer.scanner import JobScanner
 from harbor.models.trial.result import TrialResult
 from financial_audit_bench.benchmark.grading import local
 from financial_audit_bench import cli
+from financial_audit_bench.benchmark import provenance
 from financial_audit_bench.benchmark import tasks
 import hashlib
 from financial_audit_bench.benchmark.build import MARKER, prepare
@@ -233,6 +236,8 @@ def checkout(tmp_path, monkeypatch):
                for name, binder in [("cash", "manufacturing"), ("debt", "staffing")]]
     monkeypatch.setattr(tasks, "load_tasks", lambda *_a, **_k: catalog)
     monkeypatch.setattr(cli, "resolve_dataset", lambda *_a, **_k: tmp_path / "hub-snapshot")
+    # These tests fake subprocess.run for Harbor; the code version is tested on its own below.
+    monkeypatch.setattr(cli, "code_version", lambda: {"git_commit": "test"})
     return tmp_path
 
 
@@ -251,11 +256,12 @@ def test_run_builds_once_and_preserves_previous_results(checkout, monkeypatch, g
     old.write_text("previous result")
     events, graded_jobs, caches = [], [], []
 
-    def prepare(selected, root, *, dataset_root):
+    def prepare(selected, root, *, dataset_root, output):
         events.append("build")
         assert dataset_root == checkout / "hub-snapshot"
         assert root == checkout and [t.short_name for t in selected] == ["cash"]
-        built = root / "artifacts/harbor"
+        built = output
+        assert built.parent == root / "artifacts/harbor"  # one build folder per job
         built.mkdir(parents=True, exist_ok=True)
         (built / cli.MARKER).write_text('{"build": "current"}')
         return built
@@ -264,7 +270,7 @@ def test_run_builds_once_and_preserves_previous_results(checkout, monkeypatch, g
         assert events[0] == "build" and os.environ["OPENAI_API_KEY"] == "file-key"
         assert kwargs == {"cwd": checkout, "check": True}
         config = JobConfig.model_validate_json(Path(command[command.index("-c") + 1]).read_text())
-        assert config.datasets[0].path == Path("artifacts/harbor")
+        assert config.datasets[0].path == Path("artifacts/harbor") / config.job_name
         assert config.n_concurrent_trials == 25 and config.n_attempts == 8
         assert config.verifier.disable
         assert config.jobs_dir == Path("jobs")
@@ -396,6 +402,8 @@ def test_local_regrade_updates_native_results_and_preserves_source(checkout, mon
         assert next(iter(result.stats.evals.values())).metrics == [{"mean": .5}]
 
 
+@pytest.mark.skipif(sys.platform == "win32" and not sys.flags.utf8_mode,
+                    reason="Harbor reads the UTF-8 task files with the default encoding; on Windows set PYTHONUTF8=1")
 @pytest.mark.parametrize("review", [False, True])
 def test_released_tasks_build_from_external_cache_without_mutating_it(tmp_path, benchmark_dataset, review):
     name = "manufacturing_v1_01_cash" + ("_review" if review else "")
@@ -414,9 +422,183 @@ def test_released_tasks_build_from_external_cache_without_mutating_it(tmp_path, 
         assert any((target / "environment/workspace" / directory).rglob("*"))
     assert not (target / "solution").exists()
     assert not (target / "environment/workspace/tests").exists()
-    hashes = json.loads((built / MARKER).read_text())["source_sha256"]
+    manifest = json.loads((built / MARKER).read_text())
+    hashes = manifest["source_sha256"]
+    # The released Dockerfile pins LibreOffice, so it gets the snapshot and the pinned tmux.
+    assert manifest["image_additions"] == {name: ["tmux=3.5a-3"]}
     assert hashes[f"{group}/{name}/environment/workspace/cash_workpaper.xlsx"] == hashlib.sha256(before).hexdigest()
     # Agent writes must affect only the prepared copy, never the cached source.
     (target / "environment/workspace/cash_workpaper.xlsx").write_bytes(b"agent edit")
     assert workbook.read_bytes() == before
     assert not (tmp_path / "benchmark_tasks").exists()
+
+
+def fake_build(selected, root, *, dataset_root, output):
+    output.mkdir(parents=True, exist_ok=True)
+    (output / cli.MARKER).write_text("{}")
+    return output
+
+
+def fake_harbor(fail=()):
+    """Harbor stand-in: writes a completed job, or fails for setups named in ``fail``."""
+    calls = []
+
+    def harbor(command, **kwargs):
+        config = JobConfig.model_validate_json(Path(command[command.index("-c") + 1]).read_text())
+        calls.append((config, kwargs))
+        if any(config.job_name.endswith(name) for name in fail):
+            raise subprocess.CalledProcessError(1, command)
+        result = config.jobs_dir / config.job_name / "result.json"
+        result.parent.mkdir(parents=True)
+        result.write_text(json.dumps({"n_total_trials": 1,
+                                      "stats": {"n_completed_trials": 1, "n_errored_trials": 0}}))
+    return harbor, calls
+
+
+SETUPS = '''
+[[setup]]
+name = "fab-opus"
+model = "claude-opus-5-5"
+reasoning_effort = "high"
+
+[[setup]]
+name = "fab-deepseek"
+model = "openrouter/deepseek/deepseek-v4.1-flash"
+'''
+
+
+def test_run_setups_runs_every_setup_on_the_same_tasks(checkout, monkeypatch):
+    (checkout / "setups.toml").write_text(SETUPS)
+    harbor, calls = fake_harbor()
+    monkeypatch.setattr(cli, "prepare", fake_build)
+    monkeypatch.setattr(cli.subprocess, "run", harbor)
+    monkeypatch.setattr("sys.argv", ["fab", "run-setups", "setups.toml", "--task", "cash", "--n-attempts", "3"])
+    cli.main()
+    agents = {config.job_name.split("-", 3)[-1]: config.agents[0] for config, _ in calls}
+    assert agents["fab-opus"].model_name == "claude-opus-5-5"
+    assert agents["fab-opus"].kwargs["model_kwargs"] == {"reasoning_effort": "high"}
+    assert agents["fab-deepseek"].model_name == "openrouter/deepseek/deepseek-v4.1-flash"
+    assert all(config.n_attempts == 3 for config, _ in calls)
+    [experiment] = (checkout / "experiments").iterdir()
+    run = json.loads((experiment / "run.json").read_text())
+    assert run["task_ids"] == ["cash"]
+    assert run["options"] == {"num_workers": 4, "n_attempts": 3, "limit": None, "grade": False}
+    assert [job["setup"]["name"] for job in run["jobs"]] == ["fab-opus", "fab-deepseek"]
+    # With several setups, each Harbor run writes to its own log instead of the terminal.
+    assert all(kwargs["stdout"].name.endswith(".harbor.log") for _, kwargs in calls)
+    for job in run["jobs"]:
+        assert json.loads((checkout / job["path"] / "fab_setup.json").read_text())["name"] == job["setup"]["name"]
+
+
+def test_run_setups_finishes_the_other_setups_when_one_fails(checkout, monkeypatch):
+    (checkout / "setups.toml").write_text(SETUPS)
+    harbor, calls = fake_harbor(fail=("fab-opus",))
+    monkeypatch.setattr(cli, "prepare", fake_build)
+    monkeypatch.setattr(cli.subprocess, "run", harbor)
+    monkeypatch.setattr("sys.argv", ["fab", "run-setups", "setups.toml", "--task", "cash"])
+    with pytest.raises(RuntimeError, match="fab-opus") as failure:
+        cli.main()
+    assert "fab-deepseek" not in str(failure.value)
+    assert len(calls) == 2
+    assert any((checkout / "jobs").glob("*-fab-deepseek/result.json"))
+
+
+def test_run_setups_rejects_a_setup_its_harness_cannot_run_before_building(checkout, monkeypatch):
+    from financial_audit_bench.benchmark import harnesses
+
+    def not_ready(setup):
+        raise NotImplementedError("harness not wired up yet")
+
+    # A test-only harness, so this keeps working as real harnesses get implemented.
+    monkeypatch.setitem(harnesses.HARNESSES, "not-ready", not_ready)
+    (checkout / "setups.toml").write_text('[[setup]]\nharness = "not-ready"\nmodel = "m"\n')
+    monkeypatch.setattr(cli, "prepare", lambda *_a, **_k: pytest.fail("must not build"))
+    monkeypatch.setattr("sys.argv", ["fab", "run-setups", "setups.toml"])
+    with pytest.raises(NotImplementedError):
+        cli.main()
+
+
+def test_limit_is_applied_before_run_json_and_harbor(checkout, monkeypatch):
+    harbor, calls = fake_harbor()
+    monkeypatch.setattr(cli, "prepare", fake_build)
+    monkeypatch.setattr(cli.subprocess, "run", harbor)
+    monkeypatch.setattr("sys.argv", ["fab", "run", "--model", "m", "--limit", "1"])
+    cli.main()
+    [experiment] = (checkout / "experiments").iterdir()
+    assert json.loads((experiment / "run.json").read_text())["task_ids"] == ["cash"]
+    assert calls[0][1] == {"cwd": checkout, "check": True}  # a single run still prints to the terminal
+
+
+def test_code_version_records_commit_dirty_state_hashes_and_deps(tmp_path):
+    import hashlib
+    import subprocess
+
+    package = tmp_path / "repo/src/financial_audit_bench"
+    (package / "benchmark").mkdir(parents=True)
+    (package / "cli.py").write_text("CLI = 1\n")
+    (package / "benchmark/prompts.txt").write_text("Act as an auditor.\n")
+    (package / "benchmark/agent.py").write_text("AGENT = 1\n")
+    (tmp_path / "repo/README.md").write_text("docs\n")
+    (tmp_path / "repo/uv.lock").write_text("lock\n")
+
+    untracked = provenance.code_version(package)
+    assert (untracked["git_commit"], untracked["git_dirty"], untracked["dirty_diff_sha256"]) == (None, None, None)
+    assert untracked["prompt_sha256"] == hashlib.sha256(b"Act as an auditor.\n").hexdigest()
+    assert untracked["deps"]["harbor"] == "0.22.0" and untracked["deps"]["litellm"]
+
+    def git(*command):
+        subprocess.run(["git", "-C", str(tmp_path / "repo"), "-c", "user.name=t", "-c", "user.email=t@t",
+                        *command], check=True, capture_output=True)
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "initial")
+    clean = provenance.code_version(package)
+    assert len(clean["git_commit"]) == 40 and clean["git_dirty"] is False and clean["dirty_diff_sha256"] is None
+    assert clean["deps"]["uv_lock_sha256"] == hashlib.sha256(b"lock\n").hexdigest()
+
+    (tmp_path / "repo/README.md").write_text("changed docs\n")
+    assert provenance.code_version(package)["git_dirty"] is False  # only the package source counts
+    (package / "benchmark/prompts.txt").write_text("Act as a careful auditor.\n")
+    edited = provenance.code_version(package)
+    assert edited["git_dirty"] is True and edited["prompt_sha256"] != clean["prompt_sha256"]
+    assert edited["agent_sha256"] == clean["agent_sha256"]
+    (package / "benchmark/prompts.txt").write_text("Act as a thorough auditor.\n")
+    other_edit = provenance.code_version(package)
+    assert other_edit["dirty_diff_sha256"] not in (None, edited["dirty_diff_sha256"])
+    (package / "benchmark/prompts.txt").write_text("Act as an auditor.\n")
+    (package / "notes.py").write_text("x = 1\n")
+    new_file = provenance.code_version(package)
+    assert new_file["git_dirty"] is True  # untracked source counts too
+    (package / "notes.py").write_text("x = 2\n")
+    assert provenance.code_version(package)["dirty_diff_sha256"] != new_file["dirty_diff_sha256"]  # contents count
+
+
+def test_code_version_ignores_a_copy_installed_inside_an_ignored_folder(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    installed = repo / ".venv/site-packages/financial_audit_bench"
+    (installed / "benchmark").mkdir(parents=True)
+    (installed / "cli.py").write_text("CLI = 1\n")
+    (repo / ".gitignore").write_text(".venv/\n")
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                    "--allow-empty", "-m", "x"], check=True)
+    version = provenance.code_version(installed)
+    assert (version["git_commit"], version["git_dirty"]) == (None, None)
+
+
+def test_run_json_records_the_code_version(checkout, monkeypatch):
+    harbor, _ = fake_harbor()
+    monkeypatch.setattr(cli, "prepare", fake_build)
+    monkeypatch.setattr(cli.subprocess, "run", harbor)
+    monkeypatch.setattr("sys.argv", ["fab", "run", "--model", "m", "--task", "cash"])
+    cli.main()
+    [experiment] = (checkout / "experiments").iterdir()
+    assert json.loads((experiment / "run.json").read_text())["code"] == {"git_commit": "test"}
+
+
+def test_code_version_of_this_checkout_names_its_commit():
+    version = provenance.code_version()
+    assert version["prompt_sha256"] and version["agent_sha256"]
+    assert version["deps"]["harbor"] == "0.22.0"

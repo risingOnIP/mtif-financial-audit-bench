@@ -1,0 +1,21 @@
+# Example setup file: one [[setup]] per harness + model combination.
+# Run them all with: uv run fab run-setups setups.example.toml --grade
+# Read with financial_audit_bench.benchmark.setups.load_setups (see docs/workstreams.md).
+# `name` is optional (default: "<harness>-<model>") and labels the setup in reports.
+
+[[setup]]
+name = "fab-opus"
+harness = "fab"
+model = "claude-opus-5-5"
+reasoning_effort = "medium"
+
+[[setup]]
+name = "fab-deepseek"
+harness = "fab"
+model = "openrouter/deepseek/deepseek-v4.1-flash"
+
+# Same model in Harbor's Terminus-2 harness, for a harness-vs-harness comparison.
+[[setup]]
+name = "terminus-deepseek"
+harness = "terminus-2"
+model = "openrouter/deepseek/deepseek-v4.1-flash"

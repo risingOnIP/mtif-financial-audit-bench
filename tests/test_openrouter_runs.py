@@ -144,3 +144,24 @@ def test_task_images_without_the_dataset_pin_are_left_unchanged(tmp_path):
     dockerfile.write_text(original)
     pin_apt_snapshot(dockerfile)
     assert dockerfile.read_text() == original
+
+
+@pytest.mark.parametrize("model,expected", [
+    ("claude-haiku-5-5", "claude-haiku-5-5"),
+    ("gpt-5", "gpt-5"),
+    ("gemini/gemini-3.5-flash-lite", "gemini/gemini-3.5-flash-lite"),
+    ("openrouter/google/gemini-3.8-flash", "openrouter/google/gemini-3.8-flash"),
+    ("deepseek/deepseek-v4.1-flash", "openrouter/deepseek/deepseek-v4.1-flash"),
+])
+def test_model_names_route_to_their_provider(model, expected):
+    from financial_audit_bench.llms import routed_litellm_model
+    assert routed_litellm_model(model) == expected
+
+
+@pytest.mark.parametrize("model,api_base,allowed", [
+    ("openai/my-model", "http://localhost:8000/v1", True),  # self-hosted, unknown to LiteLLM
+    ("claude-haiku-5-5", None, False),
+])
+def test_reasoning_effort_is_allowed_for_custom_endpoints(model, api_base, allowed):
+    request = llms._request(model=model, messages=[], api_base=api_base, reasoning_effort="low")
+    assert ("reasoning_effort" in (request.get("allowed_openai_params") or [])) is allowed

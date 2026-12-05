@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-fab = "financial_audit_bench.cli:main"
+fab = "financial_audit_bench.cli:entry_point"
 
 [project.optional-dependencies]
 legacy = [
@@ -34,11 +34,29 @@ dev = [
     "ruff>=0.12,<1",
 ]
 [tool.ruff.lint]
-select = ["E9", "F"]
+# Bug-prone patterns (B), import order (I), modern syntax (UP), simplifications (SIM) and
+# ruff's own checks (RUF) apply to new code. Files inherited from upstream FAB keep the original
+# rules (syntax errors and pyflakes) so their history stays untouched.
+select = ["E9", "F", "B", "I", "UP", "SIM", "RUF"]
+# En dashes in report text ("95% CI 7–47%") are intended.
+allowed-confusables = ["–"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.per-file-ignores]
+"src/financial_audit_bench/synthetic_binders/**" = ["B", "I", "UP", "SIM", "RUF"]
+"src/financial_audit_bench/benchmark/grading/**" = ["B", "I", "UP", "SIM", "RUF"]
+"src/financial_audit_bench/benchmark/{__init__,agent,build,dataset,tasks}.py" = ["B", "I", "UP", "SIM", "RUF"]
+"src/financial_audit_bench/{__init__,cli,defaults,llms}.py" = ["B", "I", "UP", "SIM", "RUF"]
+"tests/{conftest,test_benchmark_end_to_end,test_grading_end_to_end,test_openrouter_runs,test_synthetic_binders_end_to_end}.py" = ["B", "I", "UP", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# End-to-end tests need Docker, LibreOffice and the dataset; run them with `pytest -m integration`.
+markers = ["integration: end to end with Docker, LibreOffice and the dataset"]
+addopts = "-m 'not integration'"
 
 [tool.uv.build-backend]
 module-name = "financial_audit_bench"
