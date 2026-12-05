@@ -6,8 +6,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from financial_audit_bench.benchmark.build import MARKER, prepare
 from financial_audit_bench.benchmark.dataset import DATASET_REVISION, resolve_dataset
 from financial_audit_bench.benchmark.harnesses import require_harness
 from financial_audit_bench.benchmark.outcomes import write_setup
-from financial_audit_bench.benchmark.setups import DEFAULT_HARNESS, Setup, slug
+from financial_audit_bench.benchmark.setups import DEFAULT_HARNESS, Setup, load_setups, slug
 from financial_audit_bench.benchmark.grading.local import (
     copy_job,
     grade_job,
@@ -40,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     add_generate_synthetic_binder_parser(subparsers)
     add_run_parser(subparsers)
+    add_run_setups_parser(subparsers)
     add_regrade_parser(subparsers)
     return parser
 
@@ -62,16 +64,30 @@ def add_run_parser(subparsers) -> None:
                         help=f"Agent harness to run the model in (default: {DEFAULT_HARNESS}).")
     parser.add_argument("--reasoning-effort", default="medium", help="Model reasoning effort (default: medium).")
     parser.add_argument("--temperature", type=float, help="Sampling temperature; omitted by default.")
+    parser.add_argument("--max-model-calls", type=int, default=DEFAULT_MAX_MODEL_CALLS)
+    add_run_arguments(parser)
+    parser.set_defaults(func=run_benchmark)
+
+
+def add_run_arguments(parser: argparse.ArgumentParser) -> None:
+    """Task selection and run options shared by ``run`` and ``run-setups``."""
     parser.add_argument("--review", action="store_true", help="Use the review task catalog.")
     parser.add_argument("--task", action="append", dest="task_ids", help="Task ID; repeat to select more.")
     parser.add_argument("--binder", help="Input binder name, e.g. manufacturing_v1_01.")
     parser.add_argument("--limit", type=int, help="Maximum number of tasks.")
-    parser.add_argument("--max-model-calls", type=int, default=DEFAULT_MAX_MODEL_CALLS)
-    parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument("--num-workers", type=int, default=4, help="Concurrent trials per setup (default: 4).")
     parser.add_argument("--n-attempts", type=int, default=1)
     parser.add_argument("--grade", action="store_true", help="Grade saved workbooks locally after execution.")
     add_dataset_arguments(parser)
-    parser.set_defaults(func=run_benchmark)
+
+
+def add_run_setups_parser(subparsers) -> None:
+    parser = subparsers.add_parser(
+        "run-setups", help="Run every harness + model setup in a TOML file on the same tasks, in parallel.")
+    parser.add_argument("setups", type=Path, help="Setup file with one [[setup]] per harness + model "
+                                                  "(see setups.example.toml).")
+    add_run_arguments(parser)
+    parser.set_defaults(func=run_setups)
 
 
 @dataclass(frozen=True)
@@ -112,9 +128,11 @@ class RunContext:
         context.experiment.mkdir(parents=True)
         return context
 
-    def write_metadata(self, jobs: list[dict], *, grade: bool) -> None:
+    def write_metadata(self, jobs: list[dict], *, grade: bool, options: RunOptions | None = None) -> None:
         (self.experiment / "run.json").write_text(json.dumps({
             "kind": "benchmark_run", "run_id": self.run_id, "local_grading": grade,
+            # Run-wide options, so readers know e.g. how many attempts each task should have.
+            **({"options": asdict(options)} if options else {}),
             "dataset_path": str(self.dataset_root),
             "task_ids": [task.short_name for task in self.tasks],
             "jobs": jobs,
@@ -129,20 +147,25 @@ def select_tasks(args: argparse.Namespace, dataset_root: Path) -> list:
         tasks = [task for task in tasks if task.short_name in args.task_ids]
     if args.binder:
         tasks = [task for task in tasks if task.config.metadata["binder"] == args.binder]
+    if args.limit is not None:
+        # Apply the limit here, so run.json lists exactly the tasks Harbor runs.
+        tasks = tasks[:args.limit]
     if not tasks:
         raise ValueError("No tasks match the selected binder and task IDs")
     pending = [task.short_name for task in tasks if task.config.metadata.get("grading") == "pending"]
-    if pending and (args.grade or args.agent == "oracle"):
+    if pending and (args.grade or getattr(args, "agent", None) == "oracle"):
         raise ValueError("Grading and oracle controls are not ready for: " + ", ".join(pending)
                          + ". Run these tasks without --grade and with a model or nop agent.")
     return tasks
 
 
-def run_job(context: RunContext, agent: dict, job_suffix: str, options: RunOptions) -> Path:
+def run_job(context: RunContext, agent: dict, job_suffix: str, options: RunOptions,
+            log: Path | None = None) -> Path:
     """Run one Harbor job (one agent over the run's tasks), grade it, and return its folder.
 
     Each job builds its tasks into its own ``artifacts/harbor/<job>`` folder, so several
-    jobs from the same checkout can run at the same time.
+    jobs from the same checkout can run at the same time. ``log`` takes Harbor's output
+    instead of the terminal, so parallel jobs don't interleave.
     """
     from harbor.models.job.config import JobConfig
 
@@ -171,19 +194,23 @@ def run_job(context: RunContext, agent: dict, job_suffix: str, options: RunOptio
         if options.grade:
             directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="fab-grade-cache-"))
             recalculation_cache = RecalculationCache(Path(directory))
-        subprocess.run([sys.executable, "-m", "harbor.cli.main", "run", "-c", str(config_path), "-y"],
-                       cwd=root, check=True)
+        command = [sys.executable, "-m", "harbor.cli.main", "run", "-c", str(config_path), "-y"]
+        if log is None:
+            subprocess.run(command, cwd=root, check=True)
+        else:
+            with log.open("w") as output:
+                subprocess.run(command, cwd=root, check=True, stdout=output, stderr=subprocess.STDOUT)
         if options.grade:
             grade_job(job_dir, load_tasks(prepared), options.num_workers,
                       recalculation_cache=recalculation_cache)
     return job_dir
 
 
-def run_setup(context: RunContext, setup: Setup, options: RunOptions) -> Path:
-    """Run and grade one harness + model setup. Workstream 2 calls this once per setup."""
+def run_setup(context: RunContext, setup: Setup, options: RunOptions, log: Path | None = None) -> Path:
+    """Run and grade one harness + model setup. ``run-setups`` calls this once per setup."""
     from financial_audit_bench.benchmark.harnesses import agent_config
 
-    job_dir = run_job(context, agent_config(setup), setup.name, options)
+    job_dir = run_job(context, agent_config(setup), setup.name, options, log=log)
     write_setup(job_dir, setup)
     return job_dir
 
@@ -203,18 +230,61 @@ def run_benchmark(args: argparse.Namespace) -> None:
     tasks = select_tasks(args, dataset_root)
     if args.grade:
         require_libreoffice()
-    options = RunOptions(num_workers=args.num_workers, n_attempts=args.n_attempts,
-                         limit=args.limit, grade=args.grade)
+    options = run_options(args)
     context = RunContext.start(root, dataset_root, tasks)
     print(f"Saving jobs to {root / 'jobs'}; experiment metadata to {context.experiment}", flush=True)
     if setup:
-        context.write_metadata([context.job_entry(setup.name, model_id=setup.model,
-                                                  setup=setup.to_dict())], grade=args.grade)
+        context.write_metadata([context.job_entry(setup.name, model_id=setup.model, setup=setup.to_dict())],
+                               grade=args.grade, options=options)
         job_dir = run_setup(context, setup, options)
     else:
-        context.write_metadata([context.job_entry(args.agent, model_id=args.agent)], grade=args.grade)
+        context.write_metadata([context.job_entry(args.agent, model_id=args.agent)],
+                               grade=args.grade, options=options)
         job_dir = run_job(context, {"name": args.agent}, args.agent, options)
     require_completed_job(job_dir)
+
+
+def run_options(args: argparse.Namespace) -> RunOptions:
+    return RunOptions(num_workers=args.num_workers, n_attempts=args.n_attempts,
+                      limit=args.limit, grade=args.grade)
+
+
+def run_setups(args: argparse.Namespace) -> None:
+    """Run every setup in a setup file on the same tasks, in parallel, one Harbor job each."""
+    from financial_audit_bench.benchmark.harnesses import agent_config
+
+    setups = load_setups(args.setups)
+    for setup in setups:
+        agent_config(setup)  # fail before building anything if a harness can't run this setup
+    root = Path.cwd()
+    dataset_root = resolve_dataset(args.tasks_dir, revision=args.dataset_revision)
+    tasks = select_tasks(args, dataset_root)
+    if args.grade:
+        require_libreoffice()
+    options = run_options(args)
+    context = RunContext.start(root, dataset_root, tasks)
+    context.write_metadata([context.job_entry(setup.name, model_id=setup.model, setup=setup.to_dict())
+                            for setup in setups], grade=args.grade, options=options)
+    print(f"Running {len(setups)} setups on {len(tasks)} tasks; jobs in {root / 'jobs'}, "
+          f"experiment metadata and Harbor logs in {context.experiment}", flush=True)
+
+    def run_one(setup: Setup) -> Path:
+        log = context.experiment / f"{context.job_name(setup.name)}.harbor.log" if len(setups) > 1 else None
+        job_dir = run_setup(context, setup, options, log=log)
+        require_completed_job(job_dir)
+        return job_dir
+
+    # One failed setup must not stop the others; report every failure at the end.
+    failures = []
+    with ThreadPoolExecutor(max_workers=len(setups)) as pool:
+        futures = {setup.name: pool.submit(run_one, setup) for setup in setups}
+        for name, future in futures.items():
+            try:
+                print(f"Finished {name}: {future.result()}", flush=True)
+            except Exception as error:
+                failures.append(f"{name} ({type(error).__name__}: {error})")
+    if failures:
+        raise RuntimeError("Setups that did not complete: " + "; ".join(failures))
 
 
 def require_completed_job(path: Path) -> None:

@@ -1,4 +1,5 @@
 # Example setup file: one [[setup]] per harness + model combination.
+# Run them all with: uv run fab run-setups setups.example.toml --grade
 # Read with financial_audit_bench.benchmark.setups.load_setups (see docs/workstreams.md).
 # `name` is optional (default: "<harness>-<model>") and labels the setup in reports.
 

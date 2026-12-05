@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 from dataclasses import replace
 from types import SimpleNamespace
 import pytest
@@ -421,3 +422,92 @@ def test_released_tasks_build_from_external_cache_without_mutating_it(tmp_path, 
     (target / "environment/workspace/cash_workpaper.xlsx").write_bytes(b"agent edit")
     assert workbook.read_bytes() == before
     assert not (tmp_path / "benchmark_tasks").exists()
+
+
+def fake_build(selected, root, *, dataset_root, output):
+    output.mkdir(parents=True, exist_ok=True)
+    (output / cli.MARKER).write_text("{}")
+    return output
+
+
+def fake_harbor(fail=()):
+    """Harbor stand-in: writes a completed job, or fails for setups named in ``fail``."""
+    calls = []
+
+    def harbor(command, **kwargs):
+        config = JobConfig.model_validate_json(Path(command[command.index("-c") + 1]).read_text())
+        calls.append((config, kwargs))
+        if any(config.job_name.endswith(name) for name in fail):
+            raise subprocess.CalledProcessError(1, command)
+        result = config.jobs_dir / config.job_name / "result.json"
+        result.parent.mkdir(parents=True)
+        result.write_text(json.dumps({"n_total_trials": 1,
+                                      "stats": {"n_completed_trials": 1, "n_errored_trials": 0}}))
+    return harbor, calls
+
+
+SETUPS = '''
+[[setup]]
+name = "fab-opus"
+model = "claude-opus-5-5"
+reasoning_effort = "high"
+
+[[setup]]
+name = "fab-deepseek"
+model = "openrouter/deepseek/deepseek-v4.1-flash"
+'''
+
+
+def test_run_setups_runs_every_setup_on_the_same_tasks(checkout, monkeypatch):
+    (checkout / "setups.toml").write_text(SETUPS)
+    harbor, calls = fake_harbor()
+    monkeypatch.setattr(cli, "prepare", fake_build)
+    monkeypatch.setattr(cli.subprocess, "run", harbor)
+    monkeypatch.setattr("sys.argv", ["fab", "run-setups", "setups.toml", "--task", "cash", "--n-attempts", "3"])
+    cli.main()
+    agents = {config.job_name.split("-", 3)[-1]: config.agents[0] for config, _ in calls}
+    assert agents["fab-opus"].model_name == "claude-opus-5-5"
+    assert agents["fab-opus"].kwargs["model_kwargs"] == {"reasoning_effort": "high"}
+    assert agents["fab-deepseek"].model_name == "openrouter/deepseek/deepseek-v4.1-flash"
+    assert all(config.n_attempts == 3 for config, _ in calls)
+    [experiment] = (checkout / "experiments").iterdir()
+    run = json.loads((experiment / "run.json").read_text())
+    assert run["task_ids"] == ["cash"]
+    assert run["options"] == {"num_workers": 4, "n_attempts": 3, "limit": None, "grade": False}
+    assert [job["setup"]["name"] for job in run["jobs"]] == ["fab-opus", "fab-deepseek"]
+    # With several setups, each Harbor run writes to its own log instead of the terminal.
+    assert all(kwargs["stdout"].name.endswith(".harbor.log") for _, kwargs in calls)
+    for job in run["jobs"]:
+        assert json.loads((checkout / job["path"] / "fab_setup.json").read_text())["name"] == job["setup"]["name"]
+
+
+def test_run_setups_finishes_the_other_setups_when_one_fails(checkout, monkeypatch):
+    (checkout / "setups.toml").write_text(SETUPS)
+    harbor, calls = fake_harbor(fail=("fab-opus",))
+    monkeypatch.setattr(cli, "prepare", fake_build)
+    monkeypatch.setattr(cli.subprocess, "run", harbor)
+    monkeypatch.setattr("sys.argv", ["fab", "run-setups", "setups.toml", "--task", "cash"])
+    with pytest.raises(RuntimeError, match="fab-opus") as failure:
+        cli.main()
+    assert "fab-deepseek" not in str(failure.value)
+    assert len(calls) == 2
+    assert any((checkout / "jobs").glob("*-fab-deepseek/result.json"))
+
+
+def test_run_setups_rejects_a_setup_its_harness_cannot_run_before_building(checkout, monkeypatch):
+    (checkout / "setups.toml").write_text('[[setup]]\nharness = "terminus-2"\nmodel = "m"\n')
+    monkeypatch.setattr(cli, "prepare", lambda *_a, **_k: pytest.fail("must not build"))
+    monkeypatch.setattr("sys.argv", ["fab", "run-setups", "setups.toml"])
+    with pytest.raises(NotImplementedError):
+        cli.main()
+
+
+def test_limit_is_applied_before_run_json_and_harbor(checkout, monkeypatch):
+    harbor, calls = fake_harbor()
+    monkeypatch.setattr(cli, "prepare", fake_build)
+    monkeypatch.setattr(cli.subprocess, "run", harbor)
+    monkeypatch.setattr("sys.argv", ["fab", "run", "--model", "m", "--limit", "1"])
+    cli.main()
+    [experiment] = (checkout / "experiments").iterdir()
+    assert json.loads((experiment / "run.json").read_text())["task_ids"] == ["cash"]
+    assert calls[0][1] == {"cwd": checkout, "check": True}  # a single run still prints to the terminal
