@@ -179,8 +179,9 @@ def _request(
     # Direct Claude requests opt into automatic prompt caching.
     if model.startswith(("claude-", "anthropic/")):
         kwargs.setdefault("cache_control", {"type": "ephemeral"})
-    # LiteLLM rejects reasoning_effort for OpenRouter models missing from its catalog.
-    if "deepseek" in model.lower() or model.startswith("openrouter/"):
+    # LiteLLM rejects reasoning_effort for models missing from its catalog: OpenRouter models,
+    # and any model behind a custom OpenAI-compatible endpoint (api_base, e.g. self-hosted).
+    if "deepseek" in model.lower() or model.startswith("openrouter/") or api_base is not None:
         allowed = list(kwargs.get("allowed_openai_params") or [])
         if "reasoning_effort" not in allowed:
             allowed.append("reasoning_effort")
