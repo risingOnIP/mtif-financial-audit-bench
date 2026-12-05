@@ -39,8 +39,9 @@ read them.
   first (the `fab` command does this itself).
 - `uv run pytest -m integration` runs both harnesses end to end against a scripted model:
   real Docker, Harbor and grading, no API key. It needs Docker and LibreOffice.
-- GitHub Actions (`.github/workflows/fab-ci.yml`) runs both on every pull request, plus a
-  one-task smoke run. With an `OPENROUTER_API_KEY` repository secret, the smoke run also runs
+- GitHub Actions (`.github/workflows/fab-ci.yml`) runs both on every pull request: ruff once,
+  the unit tests on Linux, macOS and Windows with Python 3.12 and 3.13 (each with LibreOffice),
+  and the integration test in a one-task smoke run. With an `OPENROUTER_API_KEY` repository secret, the smoke run also runs
   FAB's agent and Terminus-2 on a real model and puts the `fab report` output in the run summary.
 
 ## Contributing

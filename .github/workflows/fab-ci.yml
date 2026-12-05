@@ -14,19 +14,67 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tests:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
-      - name: Install LibreOffice for grading
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
-      - run: uv sync
+      - run: uv sync --locked
       - run: uv run ruff check src tests
-      - run: uv run pytest -q
+
+  tests:
+    # Every supported OS and Python version, each with LibreOffice so the grading tests run
+    # instead of skipping.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install LibreOffice for grading (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
+      - name: Install LibreOffice for grading (macOS)
+        # A pinned build from LibreOffice's permanent archive, checked against its published
+        # hash. (The Homebrew cask failed CI on a checksum mismatch.)
+        if: runner.os == 'macOS'
+        env:
+          LO_URL: https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/mac/aarch64/LibreOffice_26.8.3.1_MacOS_aarch64.dmg
+          LO_SHA256: 66524a2350123ab7dfd48c76be86f3e8e371fb2e2acb606cd0e734e9aa455454
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lo.dmg" "$LO_URL"
+          echo "$LO_SHA256  $RUNNER_TEMP/lo.dmg" | shasum -a 256 -c -
+          hdiutil attach -nobrowse -quiet -mountpoint "$RUNNER_TEMP/lo" "$RUNNER_TEMP/lo.dmg"
+          cp -R "$RUNNER_TEMP/lo/LibreOffice.app" /Applications/
+          hdiutil detach -quiet "$RUNNER_TEMP/lo"
+          echo "/Applications/LibreOffice.app/Contents/MacOS" >> "$GITHUB_PATH"
+      - name: Install LibreOffice for grading, and use UTF-8 mode (Windows)
+        # The dataset's task files are UTF-8; Windows' default encoding (cp1252) can't read them.
+        if: runner.os == 'Windows'
+        run: |
+          choco install libreoffice-fresh -y --no-progress
+          # Added to PATH only for the tests, and last: the folder also holds LibreOffice's
+          # bundled Python, which uv would otherwise pick up.
+          echo "LO_PROGRAM_DIR=$(cygpath -u 'C:\Program Files\LibreOffice\program')" >> "$GITHUB_ENV"
+          echo "PYTHONUTF8=1" >> "$GITHUB_ENV"
+      - run: uv sync --locked
+      - name: Run the tests
+        run: |
+          export PATH="$PATH${LO_PROGRAM_DIR:+:$LO_PROGRAM_DIR}"
+          command -v soffice  # the grading tests skip without it
+          uv run --locked pytest -q
 
   smoke:
     # One real task end to end. Without an API key it runs Harbor's no-op agent, which
@@ -51,7 +99,7 @@ jobs:
           python-version: "3.12"
       - name: Install LibreOffice for grading
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
-      - run: uv sync
+      - run: uv sync --locked
       - run: docker version
 
       - name: No-op agent, one task, graded
