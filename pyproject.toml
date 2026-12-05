@@ -39,6 +39,9 @@ select = ["E9", "F"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# End-to-end tests need Docker, LibreOffice and the dataset; run them with `pytest -m integration`.
+markers = ["integration: end to end with Docker, LibreOffice and the dataset"]
+addopts = "-m 'not integration'"
 
 [tool.uv.build-backend]
 module-name = "financial_audit_bench"
