@@ -53,7 +53,9 @@ Task containers have **no network at run time**. Agents that install tools when 
 start (Terminus-2 installs tmux and asciinema) will fail or stall there.
 
 - Install what the agent needs when the image is built, in `benchmark/build.py`
-  (see `add_tmux`). Every harness then gets the same image.
+  (see `add_tmux`), pinned to the dataset's Debian snapshot where there is one. The prepared
+  tasks' `.fab-harbor.json` lists the additions under `image_additions`. Every harness then
+  gets the same image.
 - Turn off optional features that download things (for Terminus-2,
   `record_terminal_session = False`).
 - Agents that install themselves into the container (Harbor's "installed" agents, such

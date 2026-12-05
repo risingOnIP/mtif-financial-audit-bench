@@ -419,7 +419,10 @@ def test_released_tasks_build_from_external_cache_without_mutating_it(tmp_path, 
         assert any((target / "environment/workspace" / directory).rglob("*"))
     assert not (target / "solution").exists()
     assert not (target / "environment/workspace/tests").exists()
-    hashes = json.loads((built / MARKER).read_text())["source_sha256"]
+    manifest = json.loads((built / MARKER).read_text())
+    hashes = manifest["source_sha256"]
+    # The released Dockerfile pins LibreOffice, so it gets the snapshot and the pinned tmux.
+    assert manifest["image_additions"] == {name: ["tmux=3.5a-3"]}
     assert hashes[f"{group}/{name}/environment/workspace/cash_workpaper.xlsx"] == hashlib.sha256(before).hexdigest()
     # Agent writes must affect only the prepared copy, never the cached source.
     (target / "environment/workspace/cash_workpaper.xlsx").write_bytes(b"agent edit")

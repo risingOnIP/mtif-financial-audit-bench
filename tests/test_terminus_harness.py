@@ -10,7 +10,13 @@ from harbor.models.trial.config import AgentConfig
 
 from financial_audit_bench.benchmark import harnesses, terminus
 from financial_audit_bench.benchmark.agent import load_prompt
-from financial_audit_bench.benchmark.build import INSTALL_TMUX, SNAPSHOT_SOURCES, add_tmux, pin_apt_snapshot
+from financial_audit_bench.benchmark.build import (
+    INSTALL_TMUX,
+    INSTALL_TMUX_PINNED,
+    SNAPSHOT_SOURCES,
+    add_tmux,
+    pin_apt_snapshot,
+)
 from financial_audit_bench.benchmark.setups import Setup
 
 
@@ -104,20 +110,20 @@ def test_audit_terminus_2_records_why_it_stopped(monkeypatch, episodes, outcome,
     assert context.metadata == {"n_episodes": episodes, "termination_reason": reason}
 
 
-def test_tmux_is_installed_after_the_snapshot_pin(tmp_path):
+def test_tmux_is_installed_after_the_snapshot_pin_at_the_snapshot_version(tmp_path):
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text("FROM python:3.12-slim\nARG LIBREOFFICE_CALC_VERSION=1\nRUN apt-get update\n")
     pin_apt_snapshot(dockerfile)
-    add_tmux(dockerfile)
-    add_tmux(dockerfile)  # idempotent
+    assert add_tmux(dockerfile) == "tmux=3.5a-3"
+    assert add_tmux(dockerfile) == "tmux=3.5a-3"  # idempotent
     lines = dockerfile.read_text().splitlines()
     assert lines[2] == SNAPSHOT_SOURCES
-    assert lines[3] == INSTALL_TMUX
-    assert lines.count(INSTALL_TMUX) == 1
+    assert lines[3] == INSTALL_TMUX_PINNED and "tmux=3.5a-3" in INSTALL_TMUX_PINNED
+    assert lines.count(INSTALL_TMUX_PINNED) == 1
 
 
 def test_tmux_is_installed_in_the_final_stage_without_a_pin(tmp_path):
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text("FROM python:3.12 AS build\nRUN true\nFROM python:3.12-slim\nWORKDIR /workspace\n")
-    add_tmux(dockerfile)
+    assert add_tmux(dockerfile) == "tmux"  # no snapshot, so no version to pin
     assert dockerfile.read_text().splitlines()[3] == INSTALL_TMUX
