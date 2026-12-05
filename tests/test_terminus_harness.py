@@ -51,6 +51,20 @@ def test_both_harnesses_get_the_same_audit_notes():
     assert "TASK_FINISHED" not in notes
 
 
+# SHA-256 of FAB's agent system prompt as released upstream (modus-audit main 80cd97c, where
+# prompts.txt had a single "system" section). Published FAB results used this exact prompt.
+RELEASED_SYSTEM_PROMPT_SHA256 = "2f7d7bb899dcd553cb5a825a15af1426a9387bea61b90b96e03fc08fcdba2266"
+
+
+def test_fab_system_prompt_is_byte_identical_to_the_released_one():
+    """Splitting prompts.txt into shared sections must not change what FAB's agent sees, or its
+    results stop being comparable with the published ones. Update the hash only for an intended
+    prompt change, and say so in the PR."""
+    import hashlib
+
+    assert hashlib.sha256(load_prompt("system").encode()).hexdigest() == RELEASED_SYSTEM_PROMPT_SHA256
+
+
 def test_audit_terminus_2_prepends_the_audit_notes(monkeypatch):
     seen = {}
 
